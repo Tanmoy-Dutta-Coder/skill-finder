@@ -6,6 +6,7 @@ from typing import Dict, List, Optional
 
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+AGENTS_CONFIG_PATH = Path(__file__).resolve().parents[2] / "agents_config.json"
 STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "by", "for", "from", "in", "into",
     "is", "of", "on", "or", "the", "to", "with", "skill", "skills", "tool",
@@ -49,7 +50,11 @@ def _correct_typos(text: str) -> str:
 
 def _agent_aliases() -> Dict[str, List[str]]:
     aliases = {agent: list(names) for agent, names in AGENT_ALIASES.items()}
-    config = _load_json("agents.json")
+    try:
+        with AGENTS_CONFIG_PATH.open("r", encoding="utf-8") as source:
+            config = json.load(source)
+    except (OSError, json.JSONDecodeError):
+        config = {}
     agents = config.get("agents", config)
     if isinstance(agents, dict):
         for agent_id, data in agents.items():
@@ -102,23 +107,8 @@ def _expand_synonyms(core: str, synonyms_map: dict) -> List[str]:
     return expansions
 
 
-def _detect_category(text: str, categories: dict) -> Optional[str]:
-    haystack = f" {text.lower()} "
-    matches = []
-    for category, keywords in categories.items():
-        if isinstance(keywords, str):
-            keywords = [keywords]
-        if not isinstance(keywords, list):
-            continue
-        found = {str(keyword).strip().lower() for keyword in keywords
-                 if str(keyword).strip() and re.search(r"(?<![\w])" + re.escape(str(keyword).strip().lower()) + r"(?![\w])", haystack)}
-        if found:
-            matches.append((-len(found), str(category)))
-    return min(matches)[1] if matches else None
-
-
 def understand(query: str) -> dict:
-    """Return ``{core, synonyms, category, agent}`` for an input query."""
+    """Normalize keywords and expose synonym and agent hints for live search."""
     corrected = _correct_typos(" ".join((query or "").lower().split())[:200])
     agent = _detect_agent(corrected)
     without_agent = _remove_agent_names(corrected, agent)
@@ -126,22 +116,4 @@ def understand(query: str) -> dict:
     core = " ".join(token for token in tokens if token not in STOPWORDS)
 
     synonyms = _expand_synonyms(core, _load_json("synonyms.json"))
-    category_text = " ".join([core, *synonyms])
-    category = _detect_category(category_text, _load_json("categories.json"))
-    return {"core": core, "synonyms": synonyms, "category": category, "agent": agent}
-
-
-def fts_query(core: str, synonyms: Optional[List[str]] = None) -> str:
-    """Build a safely quoted FTS5 query; synonyms are alternatives to the core phrase."""
-    def phrase_expression(phrase: str) -> str:
-        tokens = re.findall(r"[\w.-]+", phrase.lower(), flags=re.UNICODE)
-        return " AND ".join('"' + token.replace('"', '""') + '"*' for token in tokens)
-
-    core_expression = phrase_expression(core)
-    alternatives = [phrase_expression(item) for item in (synonyms or [])]
-    alternatives = [item for item in alternatives if item]
-    if not core_expression:
-        return " OR ".join(f"({item})" for item in alternatives)
-    if not alternatives:
-        return core_expression
-    return f"({core_expression}) OR (" + " OR ".join(alternatives) + ")"
+    return {"core": core, "synonyms": synonyms, "category": None, "agent": agent}

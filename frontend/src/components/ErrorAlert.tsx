@@ -34,7 +34,7 @@ export const ErrorAlert: React.FC<ErrorAlertProps> = ({ error, onRetry }) => {
               {isRateLimit
                 ? 'Request Limit Reached'
                 : isGateway
-                  ? 'Catalog Service Unavailable'
+                  ? 'GitHub Search Unavailable'
                   : isBadInput
                     ? 'Bad Request (400)'
                     : 'Search Error'}

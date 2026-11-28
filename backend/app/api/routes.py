@@ -1,75 +1,52 @@
-from typing import Literal, Optional
+from fastapi import APIRouter, HTTPException, Query
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, status
-from pydantic import BaseModel, Field
-
-from ..models.schemas import AgentSummary
-from ..services.catalog_service import catalog_service
-from ..services.config_service import config_service
+from github_search import GitHubRateLimitError, GitHubSearchError, load_agents_config, search_skills, suggest_skills
 from ..services.query_understanding import understand
-from crawler import github_crawler
 
 router = APIRouter(prefix="/api")
 
 
-class FeedbackRequest(BaseModel):
-    skill_id: int = Field(ge=1)
-    query: str = Field(min_length=1, max_length=200)
-    action: str = Field(pattern="^(click|copy|open)$")
-
-
-@router.get("/agents", response_model=list[AgentSummary])
+@router.get("/agents")
 async def get_agents():
-    return config_service.get_all_agents()
+    return [
+        {"id": agent_id, "name": config.get("name", config.get("display_name", agent_id.title())),
+         "display_name": config.get("name", config.get("display_name", agent_id.title())),
+         "description": config.get("description", ""), "badge_color": config.get("badge_color", "indigo"),
+         "icon": config.get("icon", "Sparkles"), "file_patterns": config.get("file_patterns", []),
+         "repo_topics": config.get("repo_topics", []), "install_path_hint": config.get("install_path_hint", ""),
+         "sample_queries": config.get("sample_queries", [])}
+        for agent_id, config in load_agents_config().items()
+    ]
 
 
 @router.get("/search")
-async def search_skills_endpoint(
+async def search_endpoint(
     agent: str = Query(default="all"), q: str = Query(default=""),
-    category: Optional[str] = Query(default=None, min_length=1, max_length=80),
-    min_stars: Optional[int] = Query(default=None, ge=0),
-    updated: Optional[Literal["30d", "1y", "2y", "older", "unknown"]] = Query(default=None),
-    sort: Literal["relevance", "stars", "recent"] = Query(default="relevance"),
-    page: int = Query(1, ge=1), per_page: int = Query(20, ge=1, le=20)
+    min_stars: int | None = Query(default=None, ge=0),
+    updated: str | None = Query(default=None), sort: str = Query(default="relevance"),
+    page: int = Query(default=1, ge=1), per_page: int = Query(default=20, ge=1, le=20),
 ):
-    clean_agent = agent.lower().strip()
     intent = understand(q)
-    if intent["agent"] and clean_agent == "all":
-        clean_agent = intent["agent"]
-    if clean_agent != "all" and not config_service.get_agent(clean_agent):
-        raise HTTPException(400, f"Invalid agent. Supported agents: {', '.join(config_service.get_all_agent_ids())}")
-    if clean_agent == "all":
-        clean_agent = None
+    query = intent["core"]
+    if not query:
+        raise HTTPException(400, "Enter at least one search term.")
+    agent_id = agent.strip().lower()
+    if agent_id == "all" and intent.get("agent"):
+        agent_id = intent["agent"]
+    if agent_id != "all" and agent_id not in load_agents_config():
+        raise HTTPException(400, f"Invalid agent. Supported agents: {', '.join(load_agents_config())}")
     try:
-        return catalog_service.search(clean_agent, q, page, per_page, category, min_stars, updated, sort)
+        return await search_skills(agent_id, query, synonyms=intent["synonyms"], page=page,
+                                   per_page=per_page, min_stars=min_stars,
+                                   updated=updated, sort=sort)
+    except GitHubRateLimitError as exc:
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after)}) from exc
+    except GitHubSearchError as exc:
+        raise HTTPException(502, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
 @router.get("/suggest")
-async def suggest_skills(q: str = Query(default="", max_length=100),
-                         limit: int = Query(default=10, ge=1, le=20)):
-    return {"query": q, "suggestions": catalog_service.suggest(q, limit)}
-
-
-@router.post("/feedback", status_code=status.HTTP_202_ACCEPTED)
-async def log_feedback(feedback: FeedbackRequest):
-    catalog_service.add_feedback(feedback.skill_id, feedback.query, feedback.action)
-    return {"status": "accepted"}
-
-
-@router.get("/catalog/status")
-async def catalog_status():
-    with catalog_service.connect() as db:
-        return {"repositories": db.execute("SELECT COUNT(DISTINCT repo) FROM skills").fetchone()[0],
-                "skills": db.execute("SELECT COUNT(*) FROM skills").fetchone()[0],
-                "last_crawl": catalog_service.meta(db, "last_crawl"),
-                "crawl_status": catalog_service.meta(db, "crawl_status") or "idle",
-                "crawl_error": catalog_service.meta(db, "crawl_error")}
-
-
-@router.post("/catalog/crawl", status_code=status.HTTP_202_ACCEPTED)
-async def start_catalog_crawl(background_tasks: BackgroundTasks,
-                              max_pages: int = Query(default=10, ge=1, le=10)):
-    background_tasks.add_task(github_crawler.run, max_pages)
-    return {"status": "started", "max_pages": max_pages}
+async def suggest_endpoint(q: str = Query(default="", max_length=100), limit: int = Query(default=10, ge=1, le=20)):
+    return {"query": q, "suggestions": suggest_skills(q, limit)}

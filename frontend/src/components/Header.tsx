@@ -1,10 +1,7 @@
 import React from 'react';
-import { Sparkles, Database } from 'lucide-react';
-import { CatalogStatus } from '../types';
+import { Sparkles, Github } from 'lucide-react';
 
-interface HeaderProps { catalog: CatalogStatus | null; }
-
-export const Header: React.FC<HeaderProps> = ({ catalog }) => (
+export const Header: React.FC = () => (
   <header className="border-b border-slate-800/80 bg-slate-900/60 backdrop-blur-md sticky top-0 z-40">
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
       <div className="flex items-center space-x-3">
@@ -13,14 +10,12 @@ export const Header: React.FC<HeaderProps> = ({ catalog }) => (
         </div>
         <div>
           <span className="font-bold text-lg tracking-tight text-white">SkillFinder</span>
-          <p className="text-xs text-slate-400 hidden sm:block">Search the curated skills catalog</p>
+          <p className="text-xs text-slate-400 hidden sm:block">Search GitHub live for agent skills</p>
         </div>
       </div>
       <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-800/70 border border-slate-700/60 text-xs text-slate-300">
-        <Database className="w-3.5 h-3.5 text-emerald-400" />
-        <span>{catalog ? `${catalog.repositories.toLocaleString()} repositories` : 'Loading catalog'}</span>
-        <span className="text-slate-500">·</span>
-        <span>{catalog?.crawl_status === 'running' ? 'Crawl running' : catalog?.last_crawl ? `Updated ${new Date(catalog.last_crawl).toLocaleDateString()}` : 'Not crawled yet'}</span>
+        <Github className="w-3.5 h-3.5 text-emerald-400" />
+        <span>Live GitHub search</span>
       </div>
     </div>
   </header>
